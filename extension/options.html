@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="ui.css">
+  <title>Transcript Downloader settings</title>
+</head>
+<body class="options">
+  <h1>Settings</h1>
+  <form id="settings">
+    <label>Format
+      <select name="format">
+        <option value="md">Markdown (.md)</option>
+        <option value="txt">Plain text (.txt)</option>
+      </select>
+    </label>
+    <label>Subfolder of Downloads
+      <input name="folder" type="text" placeholder="empty = Downloads">
+    </label>
+    <label class="check"><input name="askWhereToSave" type="checkbox"> Ask where to save each time (lets you pick any folder)</label>
+    <label>Preferred subtitle languages
+      <input name="languages" type="text" placeholder="empty = browser languages">
+    </label>
+    <label class="check"><input name="timestamps" type="checkbox"> Include timestamps</label>
+    <label class="check"><input name="metadata" type="checkbox"> Add title, URL, author and date at the top of the file</label>
+    <label class="check"><input name="autoDownload" type="checkbox"> Download immediately when there is only one choice</label>
+    <p id="status" role="status"></p>
+  </form>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

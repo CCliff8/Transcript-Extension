@@ -1,0 +1,12 @@
+node_modules/
+dist/
+web-ext-artifacts/
+.web-extension-id
+.amo-upload-uuid
+.env*
+.claude/
+*.pem
+*.crx
+*.xpi
+*.zip
+.DS_Store
