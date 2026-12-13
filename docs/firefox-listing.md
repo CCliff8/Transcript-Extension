@@ -17,7 +17,7 @@ One click turns what you are watching or reading into a clean file for your note
 
 Everything happens in your browser. Videos without subtitles are not supported.
 
-**Categories:** Download Management, Other
+**Categories:** Download Management; Photos, Music & Videos
 
 **License:** MIT
 
@@ -26,7 +26,7 @@ Everything happens in your browser. Videos without subtitles are not supported.
 **Privacy policy:** contents of PRIVACY.md
 
 **Notes to reviewer:**
-No build step and no minification. `vendor/Readability.js` is @mozilla/readability 0.6.0 and `vendor/turndown.js` is turndown 7.2.5, both unmodified from npm.
+No minification, bundling or code generation. The package script (`scripts/build.js`) only removes the Chrome-only `background.service_worker` key from manifest.json and zips the files. `vendor/Readability.js` is @mozilla/readability 0.6.0 and `vendor/turndown.js` is turndown 7.2.5, both unmodified from npm.
 Host access to all sites is needed because subtitles can be on any site and are usually served from another domain. `webRequest` is used only to remember subtitle and playlist URLs; no request is blocked or modified.
 On x.com, when a playlist was not observed, the post ID is sent without cookies to cdn.syndication.twimg.com (X's embed service) to find it.
 To test: open a YouTube video with captions and click the toolbar button.

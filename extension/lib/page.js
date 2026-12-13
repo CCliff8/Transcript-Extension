@@ -3,22 +3,31 @@
 
 export function scanVideos() {
   const meta = (selector) => document.querySelector(selector)?.content?.trim() ?? '';
+  const isX = /(^|\.)(x|twitter)\.com$/.test(location.hostname);
+  // On X the text, author and link live in the article that wraps the video.
+  // Read once per article: innerText forces a layout.
+  const posts = new Map();
+  const postOf = (article) => {
+    if (!posts.has(article)) {
+      const permalink = [...article.querySelectorAll('a[href*="/status/"]')]
+        .map((link) => link.href.match(/^.*?\/status\/\d+/)?.[0]).find(Boolean);
+      const lines = article.innerText.split('\n').map((line) => line.trim()).filter(Boolean);
+      const handle = lines.findIndex((line) => /^@\w+$/.test(line));
+      posts.set(article, {
+        text: article.querySelector('div[lang], [data-testid="tweetText"]')?.innerText ?? '',
+        author: handle > 0 ? `${lines[handle - 1]} ${lines[handle]}` : '',
+        url: permalink ?? '',
+      });
+    }
+    return posts.get(article);
+  };
   const videos = [...document.querySelectorAll('video')].map((video, index) => {
     video.dataset.transcriptIndex = index;
     const rect = video.getBoundingClientRect();
     const visibleWidth = Math.max(0, Math.min(rect.right, innerWidth) - Math.max(rect.left, 0));
     const visibleHeight = Math.max(0, Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0));
-    // On X the text, author and link live in the article that wraps the video.
-    const article = /(^|\.)(x|twitter)\.com$/.test(location.hostname) ? video.closest('article') : null;
-    const permalink = [...(article?.querySelectorAll('a[href*="/status/"]') ?? [])]
-      .map((link) => link.href.match(/^.*?\/status\/\d+/)?.[0]).find(Boolean);
-    const lines = article?.innerText.split('\n').map((line) => line.trim()).filter(Boolean) ?? [];
-    const handle = lines.findIndex((line) => /^@\w+$/.test(line));
-    const post = article && {
-      text: article.querySelector('div[lang], [data-testid="tweetText"]')?.innerText ?? '',
-      author: handle > 0 ? `${lines[handle - 1]} ${lines[handle]}` : '',
-      url: permalink ?? '',
-    };
+    const article = isX ? video.closest('article') : null;
+    const post = article && postOf(article);
     return {
       index,
       poster: video.poster || '',

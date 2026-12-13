@@ -25,8 +25,7 @@ async function save(meta, body, settings) {
 }
 
 async function saveTranscript({ tabId, video, track }) {
-  const settings = await getSettings();
-  const cues = await loadCues(tabId, track);
+  const [settings, cues] = await Promise.all([getSettings(), loadCues(tabId, track)]);
   const body = transcriptBody(cues, settings);
   if (!body) throw new Error('The subtitle track is empty.');
   const meta = {
@@ -36,11 +35,11 @@ async function saveTranscript({ tabId, video, track }) {
 }
 
 async function savePage({ tabId }) {
-  const settings = await getSettings();
-  await api.scripting.executeScript({
-    target: { tabId }, files: ['vendor/Readability.js', 'vendor/turndown.js'],
-  });
-  const [{ result }] = await api.scripting.executeScript({ target: { tabId }, func: extractArticle });
+  const [settings, [{ result }]] = await Promise.all([
+    getSettings(),
+    api.scripting.executeScript({ target: { tabId }, files: ['vendor/Readability.js', 'vendor/turndown.js'] })
+      .then(() => api.scripting.executeScript({ target: { tabId }, func: extractArticle })),
+  ]);
   const body = settings.format === 'md' ? result.markdown : stripMarkdown(result.markdown);
   // On X posts the page title says nothing: use the first words of the post.
   if (result.postText) result.title = firstWords(result.postText);

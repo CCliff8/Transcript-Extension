@@ -7,6 +7,8 @@ import { sniffedUrls } from './sniffer.js';
 
 const MEDIA_ID = /\/(?:amplify_video|ext_tw_video|tweet_video)(?:_thumb)?\/(\d+)\//;
 const YOUTUBE = /^https:\/\/(www\.|m\.|music\.)?(youtube\.com|youtube-nocookie\.com)\//;
+const PLAYLIST = /\.m3u8(\?|#|$)/i;
+const SUBTITLE_FILE = /\.(vtt|srt)(\?|#|$)/i;
 
 async function inject(target, func, args = [], world = 'ISOLATED') {
   return api.scripting.executeScript({ target, func, args, world });
@@ -18,18 +20,30 @@ async function fetchText(url) {
   return response.text();
 }
 
+// Like Promise.all(items.map(task)), with at most `limit` tasks running at once.
+async function mapLimit(items, limit, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await task(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 async function hlsTracks(urls) {
-  const found = [];
-  const playlists = urls.filter((url) => /\.m3u8(\?|#|$)/i.test(url));
-  await Promise.all(playlists.map(async (url) => {
+  const playlists = [...new Set(urls.filter((url) => PLAYLIST.test(url)))];
+  const found = await Promise.all(playlists.map(async (url) => {
     try {
-      const tracks = parseHlsSubtitles(await fetchText(url), url);
-      found.push(...tracks.map((track) => ({ ...track, kind: 'hls', master: url })));
+      return parseHlsSubtitles(await fetchText(url), url).map((track) => ({ ...track, kind: 'hls', master: url }));
     } catch {
-      // Expired or unreachable playlist.
+      return []; // Expired or unreachable playlist.
     }
   }));
-  return [...new Map(found.map((track) => [track.url, track])).values()];
+  return [...new Map(found.flat().map((track) => [track.url, track])).values()];
 }
 
 const mediaId = (url) => url?.match(MEDIA_ID)?.[1];
@@ -58,16 +72,20 @@ async function xPostTracks(postUrl, id) {
 }
 
 export async function findVideos(tab) {
-  const frames = await inject({ tabId: tab.id, allFrames: true }, scanVideos);
+  const [frames, sniffed] = await Promise.all([
+    inject({ tabId: tab.id, allFrames: true }, scanVideos),
+    sniffedUrls(tab.id),
+  ]);
   const top = frames.find((frame) => frame.frameId === 0)?.result ?? frames[0].result;
-  const sniffed = await sniffedUrls(tab.id);
   const videos = [];
 
   // YouTube, either as the page itself or embedded in an iframe.
   const youtubeFrames = frames.filter((frame) => YOUTUBE.test(frame.result?.url ?? ''));
-  for (const frame of youtubeFrames) {
+  const youtube = await Promise.all(youtubeFrames.map(async (frame) => {
     const [{ result: info }] = await inject({ tabId: tab.id, frameIds: [frame.frameId] }, youtubeInfo, [], 'MAIN');
-    if (!info) continue;
+    return info && { info, frame };
+  }));
+  for (const { info, frame } of youtube.filter(Boolean)) {
     videos.push({
       title: info.title,
       author: info.author,
@@ -80,29 +98,37 @@ export async function findVideos(tab) {
     });
   }
 
-  const isYoutube = (url) => YOUTUBE.test(url);
   const inPage = frames.flatMap((frame) => frame.result?.resources ?? []);
   const tabUrls = [...new Set([...inPage, ...sniffed.tab])].filter((url) => !url.includes('/api/timedtext'));
   const workerUrls = sniffed.worker.filter((url) => mediaId(url));
   const used = new Set();
 
   const elements = frames
-    .filter((frame) => frame.result && !isYoutube(frame.result.url))
-    .flatMap((frame) => frame.result.videos.map((video) => ({ ...video, frameId: frame.frameId, page: frame.result })));
+    .filter((frame) => frame.result && !YOUTUBE.test(frame.result.url))
+    .flatMap((frame) => frame.result.videos.map((video) => ({
+      ...video, frameId: frame.frameId, id: mediaId(video.poster) ?? mediaId(video.src),
+    })));
 
   // Feeds produce hundreds of playlists: read those of the videos present,
   // plus the latest ones that cannot be attributed.
-  const ids = new Set(elements.map((video) => mediaId(video.poster) ?? mediaId(video.src)).filter(Boolean));
-  const all = [...workerUrls, ...tabUrls];
+  const ids = new Set(elements.map((video) => video.id).filter(Boolean));
+  const all = [...workerUrls, ...tabUrls].map((url) => ({ url, id: mediaId(url) }));
   const hls = await hlsTracks([
-    ...all.filter((url) => ids.has(mediaId(url))),
-    ...all.filter((url) => !mediaId(url) && /\.m3u8(\?|#|$)/i.test(url)).slice(-40),
+    ...all.filter(({ id }) => ids.has(id)).map(({ url }) => url),
+    ...all.filter(({ id, url }) => !id && PLAYLIST.test(url)).map(({ url }) => url).slice(-40),
   ]);
 
-  for (const video of elements) {
-    const id = mediaId(video.poster) ?? mediaId(video.src);
-    let matched = id ? hls.filter((track) => mediaId(track.master) === id) : [];
-    if (id && !matched.length && video.visible > 0) matched = await xPostTracks(video.post?.url, id);
+  // Subtitles of each video; visible X videos whose playlist was never seen
+  // are looked up in parallel.
+  const matches = await Promise.all(elements.map(async ({ id, visible, post }) => {
+    if (!id) return [];
+    const matched = hls.filter((track) => mediaId(track.master) === id);
+    return matched.length || visible <= 0 ? matched : xPostTracks(post?.url, id);
+  }));
+
+  elements.forEach((video, n) => {
+    const { id } = video;
+    const matched = matches[n];
     matched.forEach((track) => used.add(track.url));
     const files = video.files.map((file) => ({ ...file, kind: 'file' }));
     const native = video.textTracks.map((track) => ({
@@ -112,7 +138,7 @@ export async function findVideos(tab) {
     // One source per video, from the most to the least complete.
     const tracks = matched.length ? matched : files.length ? files : native;
     // Skip thumbnails and empty video elements.
-    if (!tracks.length && !video.src && !video.duration) continue;
+    if (!tracks.length && !video.src && !video.duration) return;
     videos.push({
       title: firstWords(video.post?.text) || top.title,
       author: video.post?.author || top.author,
@@ -122,13 +148,14 @@ export async function findVideos(tab) {
       onScreen: video.visible > 0,
       tracks,
     });
-  }
+  });
 
   // Subtitles seen on the network but not tied to a <video> element (custom players).
   if (!youtubeFrames.length) {
     const loose = hls.filter((track) => !used.has(track.url));
-    for (const url of tabUrls.filter((u) => /\.(vtt|srt)(\?|#|$)/i.test(u))) {
-      if (videos.some((v) => v.tracks.some((t) => t.url === url))) continue;
+    const assigned = new Set(videos.flatMap((v) => v.tracks.map((t) => t.url)));
+    for (const url of tabUrls.filter((u) => SUBTITLE_FILE.test(u))) {
+      if (assigned.has(url)) continue;
       loose.push({ kind: 'file', url, language: '', label: decodeURIComponent(new URL(url).pathname.split('/').pop()) });
     }
     // On X, never assign another video's subtitles by guesswork.
@@ -146,11 +173,11 @@ export async function findVideos(tab) {
   // The video "being watched": the one of the open post, the only one on screen,
   // or the one taking at least twice the space of the others.
   const openPost = top.url.match(/\/status\/\d+/)?.[0];
-  const onScreen = videos.filter((video) => video.onScreen).sort((a, b) => b.score - a.score);
+  const onScreen = videos.filter((video) => video.onScreen); // Already sorted by score.
   const focus = videos.find((video) => openPost && video.url.endsWith(openPost) && video.onScreen)
     ?? (onScreen.length === 1 || onScreen[0]?.score > 2 * onScreen[1]?.score ? onScreen[0] : undefined);
   if (focus) focus.focus = true;
-  return { title: top.title, url: top.url, videos };
+  return { url: top.url, videos };
 }
 
 export async function loadCues(tabId, track) {
@@ -172,10 +199,6 @@ export async function loadCues(tabId, track) {
   }
   const source = await fetchText(track.url);
   if (!source.trimStart().startsWith('#EXTM3U')) return parseVtt(source);
-  const segments = parseHlsSegments(source, track.url);
-  const parts = [];
-  for (let i = 0; i < segments.length; i += 8) {
-    parts.push(...await Promise.all(segments.slice(i, i + 8).map(fetchText)));
-  }
+  const parts = await mapLimit(parseHlsSegments(source, track.url), 8, fetchText);
   return parts.flatMap(parseVtt);
 }

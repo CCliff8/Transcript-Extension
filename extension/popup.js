@@ -29,13 +29,13 @@ async function run(message) {
   buttons.forEach((button) => { button.disabled = false; });
 }
 
-function render(videos, tabId, settings) {
+function render(videos, tabId, languages) {
   for (const video of videos) {
     const item = document.createElement('li');
     const title = document.createElement('strong');
     title.textContent = video.title;
     item.append(title);
-    const best = pickTrack(video.tracks, settings.languages || navigator.languages.join());
+    const best = pickTrack(video.tracks, languages);
     if (!best) {
       const note = document.createElement('small');
       note.textContent = 'No subtitles found.';
@@ -59,8 +59,11 @@ function render(videos, tabId, settings) {
 
 async function start() {
   document.getElementById('version').textContent = `v${api.runtime.getManifest().version}`;
-  const [tab] = await api.tabs.query({ active: true, currentWindow: true });
-  const settings = await getSettings();
+  const [[tab], settings] = await Promise.all([
+    api.tabs.query({ active: true, currentWindow: true }),
+    getSettings(),
+  ]);
+  const languages = settings.languages || navigator.languages.join();
   pageButton.addEventListener('click', () => run({ action: 'page', tabId: tab.id }));
   try {
     const { videos, url } = await send({ action: 'scan', tab });
@@ -70,13 +73,13 @@ async function start() {
     const onScreen = videos.filter((video) => video.onScreen);
     const shown = focus ? [focus]
       : onScreen.length ? onScreen : videos.filter((video) => video.tracks.length);
-    render(shown, tab.id, settings);
+    render(shown, tab.id, languages);
     const only = shown.length === 1 ? shown[0] : undefined;
     // The text of a whole feed is useless to anyone: hide the button there.
     const isFeed = /^https:\/\/(x|twitter)\.com\/(?![^?#]*\/status\/)/.test(url);
     pageButton.hidden = isFeed;
     if (settings.autoDownload && only?.tracks.length) {
-      await run({ action: 'transcript', tabId: tab.id, video: only, track: pickTrack(only.tracks, settings.languages || navigator.languages.join()) });
+      await run({ action: 'transcript', tabId: tab.id, video: only, track: pickTrack(only.tracks, languages) });
     } else if (settings.autoDownload && !videos.length && !isFeed) {
       await run({ action: 'page', tabId: tab.id });
     } else if (shown.some((video) => video.tracks.length)) {

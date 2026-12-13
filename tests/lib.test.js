@@ -52,3 +52,17 @@ test('preferred language and plain text', () => {
   assert.equal(pickTrack(tracks, 'it, en').language, 'en-US');
   assert.equal(stripMarkdown('## Title\n\n[link](http://e.example) and **bold**'), 'Title\n\nlink and bold');
 });
+
+test('paragraphs break after 30s only at the end of a sentence, always after 60s', () => {
+  const cues = [
+    { start: 0, lines: ['a'] }, { start: 31, lines: ['b'] }, { start: 35, lines: ['c.'] },
+    { start: 40, lines: ['d'] }, { start: 101, lines: ['e'] },
+  ];
+  assert.deepEqual(transcriptBody(cues, { format: 'txt', timestamps: false }).split('\n\n'), ['a b c.', 'd', 'e']);
+});
+
+test('ties keep the first track', () => {
+  const tracks = [{ language: 'fr', id: 1 }, { language: 'fr', id: 2 }];
+  assert.equal(pickTrack(tracks, 'en').id, 1);
+  assert.equal(pickTrack([], 'en'), undefined);
+});

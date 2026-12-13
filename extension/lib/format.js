@@ -2,6 +2,7 @@
 
 const PARAGRAPH_SECONDS = 30;
 const PARAGRAPH_MAX_SECONDS = 60;
+const SENTENCE_END = /[.!?…]["'»”)]?$/;
 
 export function timestamp(seconds) {
   const total = Math.floor(seconds);
@@ -26,14 +27,15 @@ export function toParagraphs(cues) {
     previous = cue.lines;
     if (!fresh.length) continue;
     const elapsed = current ? cue.start - current.start : 0;
-    const sentenceEnded = current && /[.!?…]["'»”)]?$/.test(current.text);
+    // The paragraph ends with its last line: test that, not the whole text.
+    const sentenceEnded = current && SENTENCE_END.test(current.parts.at(-1));
     if (!current || (elapsed >= PARAGRAPH_SECONDS && sentenceEnded) || elapsed >= PARAGRAPH_MAX_SECONDS) {
-      current = { start: cue.start, text: '' };
+      current = { start: cue.start, parts: [] };
       paragraphs.push(current);
     }
-    current.text += (current.text ? ' ' : '') + fresh.join(' ');
+    current.parts.push(...fresh);
   }
-  return paragraphs;
+  return paragraphs.map(({ start, parts }) => ({ start, text: parts.join(' ') }));
 }
 
 export function transcriptBody(cues, { format, timestamps }) {
@@ -97,12 +99,19 @@ export function downloadPath(folder, title, format) {
 }
 
 export function pickTrack(tracks, preferred) {
-  const wanted = (preferred ?? '').toLowerCase().split(/[,\s]+/).filter(Boolean);
+  const wanted = (preferred ?? '').toLowerCase().split(/[,\s]+/).filter(Boolean)
+    .map((code) => code.split('-')[0]);
   const rank = (track) => {
-    const language = (track.language ?? '').toLowerCase().split('-')[0];
-    const at = wanted.findIndex((code) => code.split('-')[0] === language);
+    const at = wanted.indexOf((track.language ?? '').toLowerCase().split('-')[0]);
     // Preferred language first, then hand-written captions over automatic ones.
     return (at < 0 ? wanted.length : at) * 2 + (track.auto ? 1 : 0);
   };
-  return [...tracks].sort((a, b) => rank(a) - rank(b))[0];
+  // The first track with the lowest rank (what a stable sort would put first).
+  let best;
+  let bestRank = Infinity;
+  for (const track of tracks) {
+    const value = rank(track);
+    if (value < bestRank) [best, bestRank] = [track, value];
+  }
+  return best;
 }
