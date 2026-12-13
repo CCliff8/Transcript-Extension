@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Transcript Downloader",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Save a video's transcript (from its subtitles) or a page's text as a .md or .txt file.",
   "permissions": ["activeTab", "scripting", "storage", "downloads", "webRequest"],
   "host_permissions": ["<all_urls>"],
