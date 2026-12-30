@@ -5,7 +5,7 @@ Last updated: 2026-12-30, Claude (from the project's chat history, README and gi
 Transcript Downloader: browser extension (Firefox, Zen, Chromium) that saves a video's subtitles or an article's text as .md or .txt, for a second brain or AI agents. Public repo.
 
 ## How the owner wants to work here
-- No mention of Claude in commits.
+- Claude `Co-Authored-By` lines in commits are fine (decided 2026-12-30).
 - Store developer name is Side Projects; do not put personal details in the repo.
 - Everything in the repo in English.
 
